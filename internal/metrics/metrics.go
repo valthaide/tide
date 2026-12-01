@@ -710,6 +710,7 @@ func Register(registry prometheus.Registerer, lister AppLister) error {
 		secretsStale,
 		secretsVersion,
 		newAppsCollector(lister),
+		newContainersCollector(),
 	}
 	for _, c := range append(collectors, runtimeCollectors...) {
 		if err := registry.Register(c); err != nil {

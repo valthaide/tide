@@ -53,6 +53,9 @@ type ComposeExecutor struct {
 	imageMu    sync.Mutex
 	imageCache map[string]cachedImage
 	PullGate   SlotGate
+
+	obsMu        sync.Mutex
+	obsByProject map[string][]containerObs
 }
 
 // ProjectRuntimeState summarizes runtime state for one compose project.

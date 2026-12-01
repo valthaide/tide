@@ -590,6 +590,7 @@ func (r *Reconciler) dispatch() {
 	r.noteProjects(apps)
 	r.publishRunningImages(apps)
 	r.publishServiceRestarts(apps, runtimeSnapshot)
+	r.publishContainerMetrics(apps)
 	r.publishPublicVars(apps)
 	r.runPeriodic(apps, runtimeSnapshot)
 	apps = r.orderByQueue(apps)
@@ -1747,6 +1748,57 @@ func (r *Reconciler) publishServiceRestarts(apps []*App, snapshot map[string]com
 		}
 	}
 	metrics.SetServiceRestarts(samples)
+}
+
+// publishContainerMetrics records per-container metrics (restarts, OOM kill
+// flag, state) for every container of every managed app, using the executor's
+// latest Docker observations — no extra Docker calls. The snapshot is
+// replaced wholesale each cycle, so recreated or removed containers never
+// leave stale series behind.
+func (r *Reconciler) publishContainerMetrics(apps []*App) {
+	if r == nil || r.Executor == nil {
+		return
+	}
+	observer, ok := r.Executor.(interface {
+		ContainerObservations() []compose.ContainerObservation
+	})
+	if !ok {
+		return
+	}
+	byProject := map[string]*App{}
+	for _, app := range apps {
+		if app == nil {
+			continue
+		}
+		project := app.ComposeProject()
+		if project == "" {
+			continue
+		}
+		if _, exists := byProject[project]; !exists {
+			byProject[project] = app
+		}
+	}
+	var items []metrics.ContainerMetric
+	for _, obs := range observer.ContainerObservations() {
+		app := byProject[obs.Project]
+		if app == nil {
+			continue
+		}
+		name := strings.TrimSpace(app.Name)
+		if name == "" {
+			name = app.ID
+		}
+		items = append(items, metrics.ContainerMetric{
+			Tenant:    app.Tenant,
+			App:       name,
+			Service:   obs.Service,
+			Container: obs.Container,
+			State:     obs.State,
+			Restarts:  obs.RestartCount,
+			OOMKilled: obs.OOMKilled,
+		})
+	}
+	metrics.SetContainerMetrics(items)
 }
 
 func (r *Reconciler) publishImageDrift(apps []*App, images []compose.RunningImage) {

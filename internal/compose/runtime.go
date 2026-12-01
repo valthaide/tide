@@ -26,6 +26,7 @@ type containerObs struct {
 	ImageID       string
 	RepoDigest    string
 	Running       bool
+	OOMKilled     bool
 	HasInspect    bool
 }
 
@@ -36,6 +37,7 @@ type containerInspect struct {
 	State        struct {
 		Status    string `json:"Status"`
 		Running   bool   `json:"Running"`
+		OOMKilled bool   `json:"OOMKilled"`
 		ExitCode  int    `json:"ExitCode"`
 		StartedAt string `json:"StartedAt"`
 		Health    *struct {
@@ -82,6 +84,7 @@ func applyContainerInspectJSON(obs []containerObs, raw []byte) error {
 		obs[idx].HasInspect = true
 		obs[idx].State = strings.TrimSpace(doc.State.Status)
 		obs[idx].ExitCode = doc.State.ExitCode
+		obs[idx].OOMKilled = doc.State.OOMKilled
 		obs[idx].RestartCount = doc.RestartCount
 		obs[idx].RestartPolicy = strings.TrimSpace(doc.HostConfig.RestartPolicy.Name)
 		obs[idx].ImageID = strings.TrimSpace(doc.Image)

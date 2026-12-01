@@ -282,7 +282,73 @@ func (e *ComposeExecutor) readProjectObservations(ctx context.Context, client *e
 			e.Logger.Warn("docker engine image inspect json rejected", "error", err)
 		}
 	}
+	if e != nil {
+		e.noteContainerObservations(project, obs)
+	}
 	return obs, nil
+}
+
+// ContainerObservation is one managed container's inspect-derived state,
+// exported for metrics recording.
+type ContainerObservation struct {
+	Project      string
+	Service      string
+	Container    string
+	State        string
+	RestartCount int
+	OOMKilled    bool
+	Running      bool
+}
+
+// noteContainerObservations caches the latest observations per project so
+// metrics can be published without an extra Docker round-trip. An
+// unfiltered observe (project == "") replaces the whole cache.
+func (e *ComposeExecutor) noteContainerObservations(project string, obs []containerObs) {
+	e.obsMu.Lock()
+	defer e.obsMu.Unlock()
+	if project == "" {
+		e.obsByProject = map[string][]containerObs{}
+		for _, o := range obs {
+			e.obsByProject[o.Project] = append(e.obsByProject[o.Project], o)
+		}
+		return
+	}
+	if e.obsByProject == nil {
+		e.obsByProject = map[string][]containerObs{}
+	}
+	e.obsByProject[project] = obs
+}
+
+// ContainerObservations returns the most recent non-one-off container
+// observations across all observed projects.
+func (e *ComposeExecutor) ContainerObservations() []ContainerObservation {
+	if e == nil {
+		return nil
+	}
+	e.obsMu.Lock()
+	defer e.obsMu.Unlock()
+	var out []ContainerObservation
+	for project, obs := range e.obsByProject {
+		for _, o := range obs {
+			if o.OneOff {
+				continue
+			}
+			service := o.Service
+			if service == "" {
+				service = o.Name
+			}
+			out = append(out, ContainerObservation{
+				Project:      project,
+				Service:      service,
+				Container:    o.Name,
+				State:        o.State,
+				RestartCount: o.RestartCount,
+				OOMKilled:    o.OOMKilled,
+				Running:      o.Running,
+			})
+		}
+	}
+	return out
 }
 
 const engineParallel = 8
