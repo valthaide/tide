@@ -101,7 +101,7 @@ func healthClass(app *App) bool {
 		return false
 	}
 	msg := strings.ToLower(app.LastSyncError + " " + app.LastSyncErrorCode)
-	return strings.Contains(msg, "unhealthy") || strings.Contains(msg, "restarting") || strings.Contains(msg, "health timeout") || app.LastSyncErrorCode == syncerr.CodeUnhealthy
+	return strings.Contains(msg, "unhealthy") || strings.Contains(msg, "restarting") || strings.Contains(msg, "health timeout") || app.LastSyncErrorCode == syncerr.CodeUnhealthy || app.LastSyncErrorCode == syncerr.CodeRollbackFailed
 }
 
 func retryMode(app *App) string {

@@ -12,6 +12,8 @@ const (
 	CodeGitAuth            = "git_auth"
 	CodeGitFetch           = "git_fetch"
 	CodeComposeApply       = "compose_apply"
+	CodeComposeUp          = "compose_up"
+	CodeRollbackFailed     = "rollback_failed"
 	CodeSecretsSOPS        = "secrets_sops"
 	CodeSecretsVault       = "secrets_vault"
 	CodeSecretsUnavailable = "secrets_unavailable"

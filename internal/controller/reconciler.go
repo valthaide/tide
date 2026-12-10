@@ -1090,6 +1090,10 @@ func (r *Reconciler) syncApp(app *App) error {
 	progress.Flush()
 	if err != nil {
 		se := syncerr.Classify(err)
+		if se.Code == syncerr.CodeComposeUp && r.rollbackTargetExists(app, target) {
+			metrics.ObserveReconcile(app.Name, "rolled_back", r.currentTrigger(app.ID))
+			return r.rollbackUnhealthy(ctx, app, target, output, se, syncStartedAt, gen)
+		}
 		status := "error"
 		imageMissPending := false
 		if imageNotFoundError(se) {
@@ -1561,6 +1565,20 @@ func healthFailure(revision string, timeout time.Duration, state compose.Project
 	return fmt.Errorf("health timeout: container %s after %s (revision %s)", names, timeout, revision)
 }
 
+func (r *Reconciler) rollbackTargetExists(app *App, target string) bool {
+	if app == nil {
+		return false
+	}
+	prev := strings.TrimSpace(app.LastHealthyCommit)
+	if prev == "" {
+		return false
+	}
+	if prev != strings.TrimSpace(target) {
+		return true
+	}
+	return !deploypolicy.VarsEqual(deploypolicy.DecodeVars(app.LastHealthyVars), app.Policy().Vars)
+}
+
 func (r *Reconciler) rollbackUnhealthy(ctx context.Context, app *App, failedRevision, output string, healthErr error, syncStartedAt time.Time, gen int64) error {
 	msg := healthErr.Error()
 	prev := strings.TrimSpace(app.LastHealthyCommit)
@@ -1568,17 +1586,20 @@ func (r *Reconciler) rollbackUnhealthy(ctx context.Context, app *App, failedRevi
 	failedVars := deploypolicy.EncodeVars(app.Policy().Vars)
 	label := revisionLabel(prev, prevVars, app.Policy().PublicVars)
 	varsDiffer := !deploypolicy.VarsEqual(prevVars, app.Policy().Vars)
+	rollbackFailed := false
 	if prev != "" && (prev != failedRevision || varsDiffer) {
 		if r.Logger != nil {
 			r.Logger.Warn("Revision failed health timeout; rolling back", "app", app.Name, "failed", failedRevision, "rollback", label, "error", redactAppText(app, healthErr.Error()))
 		}
 		repoSecret, err := r.Registry.GetRepoSecret(app.ID)
 		if err != nil {
+			rollbackFailed = true
 			msg = fmt.Sprintf("%s; rollback to %s failed: %v", msg, label, err)
 		} else {
 			defer zeroBytes(repoSecret)
 			envVars, envErr := r.Registry.GetAppEnvs(app.ID)
 			if envErr != nil {
+				rollbackFailed = true
 				msg = fmt.Sprintf("%s; rollback to %s failed: %v", msg, label, envErr)
 			} else {
 				rbCtx, cancel := context.WithTimeout(context.Background(), r.Config.SyncTimeout)
@@ -1598,8 +1619,10 @@ func (r *Reconciler) rollbackUnhealthy(ctx context.Context, app *App, failedRevi
 					output = output + "\n" + rbOut
 				}
 				if rbErr != nil {
+					rollbackFailed = true
 					msg = fmt.Sprintf("%s; rollback to %s failed: %v", msg, label, rbErr)
 				} else if err := r.confirmHealthy(ctx, app, prev); err != nil {
+					rollbackFailed = true
 					msg = fmt.Sprintf("%s; rollback to %s is not healthy: %v", msg, label, err)
 				} else {
 					msg = fmt.Sprintf("%s; rolled back to %s", healthErr.Error(), label)
@@ -1620,7 +1643,11 @@ func (r *Reconciler) rollbackUnhealthy(ctx context.Context, app *App, failedRevi
 			}
 		}
 	}
-	se := syncerr.New(syncerr.CodeUnhealthy, syncerr.StageHealth, msg)
+	code := syncerr.CodeUnhealthy
+	if rollbackFailed {
+		code = syncerr.CodeRollbackFailed
+	}
+	se := syncerr.New(code, syncerr.StageHealth, msg)
 	now := time.Now()
 	_, _ = r.Registry.FinishSync(app.ID, gen, "error", now, failedRevision, app.LastSeenCommitMessage, output, syncerr.Encode(se))
 	_ = r.Registry.UpdateRollback(app.ID, prev, failedRevision, app.LastHealthyVars, failedVars)

@@ -445,7 +445,12 @@ func (e *ComposeExecutor) ApplyImages(
 		if reason := e.oneshotFailure(upCtx, projectName); reason != "" {
 			return redact.String(strings.TrimSpace(syncLog.String())), syncerr.New(syncerr.CodeOneshotFailed, syncerr.StageCompose, reason)
 		}
-		return redact.String(strings.TrimSpace(syncLog.String())), fmt.Errorf("up failed: %w", err)
+		upErr := fmt.Errorf("up failed: %w", err)
+		var alreadyClassified *syncerr.Error
+		if errors.As(err, &alreadyClassified) || upCtx.Err() != nil {
+			return redact.String(strings.TrimSpace(syncLog.String())), upErr
+		}
+		return redact.String(strings.TrimSpace(syncLog.String())), syncerr.Wrap(syncerr.CodeComposeUp, syncerr.StageCompose, upErr)
 	}
 
 	appendLogSection(&syncLog, "Sync completed")

@@ -8,6 +8,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	"github.com/valthaide/tide/internal/syncerr"
 )
 
 type staticLister struct {
@@ -139,6 +140,34 @@ tide_app_current_unhealthy{app="backend",revision="db4cc9ee2e15"} 1
 # HELP tide_app_rolled_back 1 while a failed revision was rolled back and the last healthy revision is running.
 # TYPE tide_app_rolled_back gauge
 tide_app_rolled_back{app="web",failed_revision="db4cc9ee2e15",reason="health_timeout",running_revision="db4cc9ee2e15"} 1
+`
+	if err := testutil.GatherAndCompare(reg, strings.NewReader(expected),
+		"tide_app_current_unhealthy",
+		"tide_app_rolled_back",
+	); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCurrentUnhealthyOnRollbackFailed(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	c := newAppsCollector(staticLister{apps: []AppSnapshot{{
+		ID: "1", Name: "web", Status: "error",
+		LastSyncError:      "up failed: exit status 1; rollback to commit a1a2a3a4 failed: up failed: exit status 1",
+		LastSyncErrorCode:  syncerr.CodeRollbackFailed,
+		LastSyncErrorStage: "health",
+		LastSeenCommit:     "b1b2b3b4",
+		LastSyncedCommit:   "b1b2b3b4",
+		LastHealthyCommit:  "a1a2a3a4",
+		RejectedCommit:     "b1b2b3b4",
+	}}})
+	if err := reg.Register(c); err != nil {
+		t.Fatal(err)
+	}
+	expected := `
+# HELP tide_app_current_unhealthy 1 while the running revision itself fails health and there is no other healthy revision to roll back to.
+# TYPE tide_app_current_unhealthy gauge
+tide_app_current_unhealthy{app="web",revision="a1a2a3a4"} 1
 `
 	if err := testutil.GatherAndCompare(reg, strings.NewReader(expected),
 		"tide_app_current_unhealthy",

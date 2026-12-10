@@ -682,6 +682,118 @@ func TestRollbackUnhealthyRevision(t *testing.T) {
 	}
 }
 
+type upFailRuntime struct {
+	fakeRuntime
+	badCommit string
+}
+
+func (s *upFailRuntime) Apply(ctx context.Context, appID, content string, env map[string]string, repoURL, branch, composePath, commit, method string, secret []byte, progress func(string)) (string, error) {
+	_, _ = s.fakeRuntime.Apply(ctx, appID, content, env, repoURL, branch, composePath, commit, method, secret, progress)
+	if commit == s.badCommit {
+		return "failed", syncerr.New(syncerr.CodeComposeUp, syncerr.StageCompose, "up failed: exit status 1")
+	}
+	return "ok", nil
+}
+
+func (s *upFailRuntime) ProjectHealth(context.Context, string) (compose.ProjectRuntimeState, error) {
+	return compose.ProjectRuntimeState{ContainerCount: 1, RunningCount: 1}, nil
+}
+
+func TestComposeUpFailureRollsBack(t *testing.T) {
+	reg := testRegistry(t)
+	app := &api.App{
+		Name: "web", RepoURL: "https://example.com/a.git", Branch: "main",
+		ComposePath: "compose.yaml", PollInterval: "30s",
+		LastSeenCommit: "aaaaaaaa", Status: "pending",
+	}
+	addPublicApp(t, reg, app)
+	if err := reg.UpdateSyncResult(app.ID, "synced", time.Now(), "aaaaaaaa", "good", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.UpdateRollback(app.ID, "aaaaaaaa", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.UpdateCommitWithMessage(app.ID, "bbbbbbbb", "bad"); err != nil {
+		t.Fatal(err)
+	}
+
+	rt := &upFailRuntime{badCommit: "bbbbbbbb"}
+	testReconciler(t, reg, rt, ReconcilerConfig{}).reconcileOnce()
+	if len(rt.applyCommits) != 2 || rt.applyCommits[0] != "bbbbbbbb" || rt.applyCommits[1] != "aaaaaaaa" {
+		t.Fatalf("apply commits: %v", rt.applyCommits)
+	}
+	got, err := reg.Get(app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "rolled_back" || got.LastSyncedCommit != "aaaaaaaa" || got.RejectedCommit != "bbbbbbbb" {
+		t.Fatalf("after rollback: status=%s synced=%s rejected=%s err=%s", got.Status, got.LastSyncedCommit, got.RejectedCommit, got.LastSyncError)
+	}
+	if !strings.Contains(got.LastSyncError, "rolled back to") {
+		t.Fatalf("error %q does not mention rollback", got.LastSyncError)
+	}
+
+	testReconciler(t, reg, rt, ReconcilerConfig{}).reconcileOnce()
+	if len(rt.applyCommits) != 2 {
+		t.Fatalf("rejected revision reapplied: %v", rt.applyCommits)
+	}
+}
+
+func TestComposeUpFailureWithoutHealthyRevisionStaysError(t *testing.T) {
+	reg := testRegistry(t)
+	app := &api.App{
+		Name: "web", RepoURL: "https://example.com/a.git", Branch: "main",
+		ComposePath: "compose.yaml", PollInterval: "30s",
+		LastSeenCommit: "bbbbbbbb", Status: "pending",
+	}
+	addPublicApp(t, reg, app)
+
+	rt := &upFailRuntime{badCommit: "bbbbbbbb"}
+	testReconciler(t, reg, rt, ReconcilerConfig{}).reconcileOnce()
+	if len(rt.applyCommits) != 1 {
+		t.Fatalf("no healthy revision must not roll back, applies: %v", rt.applyCommits)
+	}
+	got, err := reg.Get(app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "error" || got.RejectedCommit != "" {
+		t.Fatalf("status=%s rejected=%s", got.Status, got.RejectedCommit)
+	}
+}
+
+func TestPreUpFailureDoesNotRollBack(t *testing.T) {
+	reg := testRegistry(t)
+	app := &api.App{
+		Name: "web", RepoURL: "https://example.com/a.git", Branch: "main",
+		ComposePath: "compose.yaml", PollInterval: "30s",
+		LastSeenCommit: "aaaaaaaa", Status: "pending",
+	}
+	addPublicApp(t, reg, app)
+	if err := reg.UpdateSyncResult(app.ID, "synced", time.Now(), "aaaaaaaa", "good", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.UpdateRollback(app.ID, "aaaaaaaa", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.UpdateCommitWithMessage(app.ID, "bbbbbbbb", "bad"); err != nil {
+		t.Fatal(err)
+	}
+
+	rt := &errRuntime{err: syncerr.New(syncerr.CodePullFailed, syncerr.StagePull, "pull_failed: registry unreachable")}
+	testReconciler(t, reg, rt, ReconcilerConfig{}).reconcileOnce()
+	if len(rt.applyCommits) != 1 || rt.applyCommits[0] != "bbbbbbbb" {
+		t.Fatalf("pre-up failure must not roll back, applies: %v", rt.applyCommits)
+	}
+	got, err := reg.Get(app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status == "rolled_back" || got.RejectedCommit == "bbbbbbbb" {
+		t.Fatalf("status=%s rejected=%s", got.Status, got.RejectedCommit)
+	}
+}
+
 type reloadRuntime struct {
 	fakeRuntime
 	hashes   map[string]string

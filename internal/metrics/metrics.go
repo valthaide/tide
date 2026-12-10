@@ -930,6 +930,8 @@ func (c *appsCollector) Collect(ch chan<- prometheus.Metric) {
 			} else {
 				ch <- prometheus.MustNewConstMetric(c.currentUnhealthyDesc, prometheus.GaugeValue, 1, appLabel, shortRevision(healthy))
 			}
+		} else if healthy != "" && code == syncerr.CodeRollbackFailed {
+			ch <- prometheus.MustNewConstMetric(c.currentUnhealthyDesc, prometheus.GaugeValue, 1, appLabel, shortRevision(healthy))
 		}
 
 		var drift float64
