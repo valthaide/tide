@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -48,8 +49,12 @@ func (r *Reconciler) rolloutGate(app *App, consumeGrant bool) string {
 // must be healthy, then the remaining apps roll out one at a time.
 func (r *Reconciler) canaryHoldReason(app *App) string {
 	apps := r.Registry.List()
+	soak := app.Policy().RolloutSoakDuration()
 	for _, other := range apps {
 		if other == nil || other.ID == app.ID || other.Suspended {
+			continue
+		}
+		if strings.TrimSpace(other.Template) != strings.TrimSpace(app.Template) {
 			continue
 		}
 		op := other.Policy()
@@ -64,11 +69,20 @@ func (r *Reconciler) canaryHoldReason(app *App) string {
 		case "syncing", "verifying", "pending":
 			return "canary " + other.Name + " is applying the template"
 		default:
-			return "canary " + other.Name + " is not healthy (status " + other.Status + ")"
+			return "canary " + other.Name + " is not healthy after the template apply (status " + other.Status + ")"
+		}
+		if left := soak - time.Since(other.LastSyncAt); left > 0 {
+			return "canary " + other.Name + " is soaking the template change (" + left.Round(time.Second).String() + " left)"
+		}
+		if reason := r.canaryRuntimeReason(other); reason != "" {
+			return reason
 		}
 	}
 	for _, other := range apps {
 		if other == nil || other.ID == app.ID || other.Suspended {
+			continue
+		}
+		if strings.TrimSpace(other.Template) != strings.TrimSpace(app.Template) {
 			continue
 		}
 		op := other.Policy()
@@ -86,6 +100,32 @@ func (r *Reconciler) canaryHoldReason(app *App) string {
 	return ""
 }
 
+func (r *Reconciler) canaryRuntimeReason(app *App) string {
+	if r == nil || r.Executor == nil || app == nil {
+		return ""
+	}
+	probe, ok := r.Executor.(projectHealthProbe)
+	if !ok {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	state, err := probe.ProjectHealth(ctx, app.ComposeProject())
+	if err != nil {
+		return ""
+	}
+	if state.UnhealthyCount > 0 {
+		return "canary " + app.Name + " is unhealthy during the template soak"
+	}
+	if state.FlappingCount > 0 {
+		return "canary " + app.Name + " is restarting during the template soak"
+	}
+	if strings.TrimSpace(state.Failure) != "" {
+		return "canary " + app.Name + " failed during the template soak: " + strings.TrimSpace(state.Failure)
+	}
+	return ""
+}
+
 // holdRollout parks an app whose template change is gated: it leaves the
 // queue and waits as held until maybeReleaseRolloutHold lets it through.
 func (r *Reconciler) holdRollout(app *App, reason string) {
@@ -96,6 +136,7 @@ func (r *Reconciler) holdRollout(app *App, reason string) {
 	_ = r.Registry.UpdateStatus(app.ID, "held", nil)
 	_ = r.Registry.UpdateSyncProgress(app.ID, time.Now(), "rollout: "+reason)
 	metrics.ObserveDeployBlocked(app.Name, "rollout_"+deploypolicy.NormalizeRollout(app.Policy().Rollout), "")
+	metrics.SetTemplateRolloutHeld(app.Name, app.Template)
 }
 
 // maybeReleaseRolloutHold rechecks the gate of a held app; once it opens
@@ -107,9 +148,11 @@ func (r *Reconciler) maybeReleaseRolloutHold(app *App) {
 	}
 	if reason := r.rolloutGate(app, false); reason != "" {
 		_ = r.Registry.UpdateSyncProgress(app.ID, time.Now(), "rollout: "+reason)
+		metrics.SetTemplateRolloutHeld(app.Name, app.Template)
 		return
 	}
 	metrics.ClearDeployBlocked(app.Name)
+	metrics.ClearTemplateRolloutHeld(app.Name)
 	if r.Logger != nil {
 		r.Logger.Info("Rollout releases app", "app", app.Name)
 	}

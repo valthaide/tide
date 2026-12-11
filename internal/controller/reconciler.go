@@ -968,6 +968,7 @@ func (r *Reconciler) syncApp(app *App) error {
 	}
 	r.noteCIFinished(app, "success")
 	metrics.ClearDeployBlocked(app.Name)
+	metrics.ClearTemplateRolloutHeld(app.Name)
 
 	repoSecret, err := r.Registry.GetRepoSecret(app.ID)
 	if err != nil {

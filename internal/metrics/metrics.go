@@ -105,6 +105,12 @@ var (
 		Help:      "1 while a deploy is blocked for this app and reason (ci_pending, ci_failed, ci_error); 0 after the block clears. pipeline_source is the GitLab pipeline that decided the outcome.",
 	}, []string{"app", "reason", "pipeline_source"})
 
+	TemplateRolloutHeld = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Namespace: namespace,
+		Name:      "template_rollout_held",
+		Help:      "1 while a fleet template change waits on the rollout policy (manual approval, canary apply, or canary soak).",
+	}, []string{"app", "template"})
+
 	CICheckLastTimestamp = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Namespace: namespace,
 		Name:      "ci_check_last_timestamp_seconds",
@@ -658,6 +664,7 @@ func Register(registry prometheus.Registerer, lister AppLister) error {
 		FleetErrorsTotal,
 		ReconcileLastSuccessTimestamp,
 		DeployBlockedTotal,
+		TemplateRolloutHeld,
 		CICheckLastTimestamp,
 		WatchActionsTotal,
 		WatchHashErrors,
@@ -1085,6 +1092,22 @@ func ClearDeployBlocked(app string) {
 	DeployBlockedTotal.DeletePartialMatch(prometheus.Labels{"app": app})
 }
 
+func SetTemplateRolloutHeld(app, template string) {
+	app = strings.TrimSpace(app)
+	if app == "" {
+		app = "unknown"
+	}
+	TemplateRolloutHeld.WithLabelValues(app, strings.TrimSpace(template)).Set(1)
+}
+
+func ClearTemplateRolloutHeld(app string) {
+	app = strings.TrimSpace(app)
+	if app == "" {
+		app = "unknown"
+	}
+	TemplateRolloutHeld.DeletePartialMatch(prometheus.Labels{"app": app})
+}
+
 // SetWatchHashError sets whether the last watch_files hash failed.
 func SetWatchHashError(app string, failed bool) {
 	app = strings.TrimSpace(app)
@@ -1216,6 +1239,7 @@ func ForgetApp(name, id, repo string, repoStillUsed bool) {
 			LastSyncTimestamp.DeletePartialMatch(labels)
 			AppReloadsTotal.DeletePartialMatch(labels)
 			DeployBlockedTotal.DeletePartialMatch(labels)
+			TemplateRolloutHeld.DeletePartialMatch(labels)
 			CICheckLastTimestamp.DeletePartialMatch(labels)
 			WatchActionsTotal.DeletePartialMatch(labels)
 			syncErrorInfo.DeletePartialMatch(labels)

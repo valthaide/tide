@@ -90,3 +90,12 @@ groups:
         annotations:
           summary: "Tide OpenBao/Vault login failures"
           description: "secrets_provider login errors are increasing. Metric appears when the direct provider is enabled (v2.6)."
+
+      - alert: TideTemplateRolloutStuck
+        expr: tide_template_rollout_held == 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Tide template rollout stuck on {{ $labels.app }} (template {{ $labels.template }})"
+          description: "A fleet template change waits on the rollout policy (manual approval, canary apply, or soak) for over 15 minutes. tidectl apply APP or tidectl apply --all releases it."

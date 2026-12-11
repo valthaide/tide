@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/valthaide/tide/internal/envcompat"
 )
@@ -127,14 +128,10 @@ type Policy struct {
 	// FailurePolicy optionally overrides the tenant failure_policy (isolate|hold|stop).
 	FailurePolicy string `json:"failure_policy,omitempty" yaml:"failure_policy"`
 	// DependsOn lists other registration names that must be synced before this app applies.
-	DependsOn []string `json:"depends_on,omitempty" yaml:"depends_on"`
-	// Rollout is the fleet template rollout strategy inherited from the host:
-	// canary (canary apps first, then the rest one at a time) or manual
-	// (template changes wait for an explicit apply). Empty means all at once.
-	Rollout string `json:"rollout,omitempty" yaml:"rollout"`
-	// RolloutCanary marks this app as a canary under the canary strategy;
-	// it is computed from the host canary_apps list, not set per app.
-	RolloutCanary bool `json:"rollout_canary,omitempty" yaml:"rollout_canary"`
+	DependsOn     []string `json:"depends_on,omitempty" yaml:"depends_on"`
+	Rollout       string   `json:"rollout,omitempty" yaml:"rollout"`
+	RolloutCanary bool     `json:"rollout_canary,omitempty" yaml:"rollout_canary"`
+	RolloutSoak   string   `json:"rollout_soak,omitempty" yaml:"rollout_soak"`
 	// CPULimit is the declared CPU budget for this app (e.g. "0.5").
 	CPULimit string `json:"cpu_limit,omitempty" yaml:"cpu_limit"`
 	// MemoryLimit is the declared memory budget for this app (e.g. "512m").
@@ -187,6 +184,22 @@ func NormalizeRollout(v string) string {
 	default:
 		return strings.ToLower(strings.TrimSpace(v))
 	}
+}
+
+// DefaultRolloutSoak is how long a canary must stay healthy before the
+// remaining apps apply the template change.
+const DefaultRolloutSoak = 10 * time.Minute
+
+func (p Policy) RolloutSoakDuration() time.Duration {
+	raw := strings.TrimSpace(p.RolloutSoak)
+	if raw == "" {
+		return DefaultRolloutSoak
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < 0 {
+		return DefaultRolloutSoak
+	}
+	return d
 }
 
 // NormalizeSecretsProvider canonicalizes a secrets_provider value; vault is

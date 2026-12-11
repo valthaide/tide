@@ -971,14 +971,8 @@ func policyJSONFromSpec(spec AppSpec, doc *HostDocument) string {
 		p.RequiredEnv = mergeStringLists(p.RequiredEnv, p.SecretKeys)
 		p.EnvFiles = mergeStringLists(p.EnvFiles, []string{p.EffectiveSecretFile(spec.Name)})
 	}
-	if doc != nil && doc.Rollout != nil {
-		p.Rollout = deploypolicy.NormalizeRollout(doc.Rollout.Strategy)
-		for _, name := range doc.Rollout.CanaryApps {
-			if strings.TrimSpace(name) == spec.Name {
-				p.RolloutCanary = true
-				break
-			}
-		}
+	if doc != nil {
+		applyRolloutPolicy(&p, spec, doc)
 	}
 	for _, ex := range spec.PolicyExceptions {
 		p.PolicyExceptions = append(p.PolicyExceptions, deploypolicy.PolicyException{
@@ -997,6 +991,59 @@ func policyJSONFromSpec(spec AppSpec, doc *HostDocument) string {
 		})
 	}
 	return deploypolicy.Encode(p)
+}
+
+func applyRolloutPolicy(p *deploypolicy.Policy, spec AppSpec, doc *HostDocument) {
+	rollout := doc.Rollout
+	if rollout == nil {
+		if templateShared(doc, spec.Template) {
+			p.Rollout = deploypolicy.RolloutCanary
+			p.RolloutCanary = templateCanaryName(doc, spec.Template) == spec.Name
+		}
+		return
+	}
+	p.Rollout = deploypolicy.NormalizeRollout(rollout.Strategy)
+	p.RolloutSoak = strings.TrimSpace(rollout.Soak)
+	if p.Rollout != deploypolicy.RolloutCanary {
+		return
+	}
+	for _, name := range rollout.CanaryApps {
+		if strings.TrimSpace(name) == spec.Name {
+			p.RolloutCanary = true
+			return
+		}
+	}
+	if len(rollout.CanaryApps) == 0 {
+		p.RolloutCanary = templateCanaryName(doc, spec.Template) == spec.Name
+	}
+}
+
+func templateShared(doc *HostDocument, template string) bool {
+	template = strings.TrimSpace(template)
+	if template == "" {
+		return false
+	}
+	count := 0
+	for _, app := range doc.Apps {
+		if strings.TrimSpace(app.Template) == template {
+			count++
+		}
+	}
+	return count >= 2
+}
+
+func templateCanaryName(doc *HostDocument, template string) string {
+	template = strings.TrimSpace(template)
+	name := ""
+	for _, app := range doc.Apps {
+		if strings.TrimSpace(app.Template) != template || strings.TrimSpace(app.Name) == "" {
+			continue
+		}
+		if name == "" || app.Name < name {
+			name = app.Name
+		}
+	}
+	return name
 }
 
 func effectiveBool(app, host *bool) bool {

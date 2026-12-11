@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/valthaide/tide/internal/api"
 	"github.com/valthaide/tide/internal/deploypolicy"
@@ -483,5 +484,72 @@ func TestPolicyJSONFromSpecRollout(t *testing.T) {
 	plain := deploypolicy.Decode(policyJSONFromSpec(noRollout.Apps[0], noRollout))
 	if plain.Rollout != "" || plain.RolloutCanary {
 		t.Fatalf("policy without rollout section: %+v", plain)
+	}
+}
+
+func TestPolicyJSONFromSpecDefaultCanary(t *testing.T) {
+	doc := &HostDocument{
+		Apps: []AppSpec{
+			{Name: "b-app", RepoURL: "https://example.test/b.git", Template: "backend"},
+			{Name: "a-app", RepoURL: "https://example.test/a.git", Template: "backend"},
+			{Name: "solo", RepoURL: "https://example.test/s.git", Template: "web"},
+			{Name: "plain", RepoURL: "https://example.test/p.git"},
+		},
+	}
+	first := deploypolicy.Decode(policyJSONFromSpec(doc.Apps[1], doc))
+	if first.Rollout != deploypolicy.RolloutCanary || !first.RolloutCanary {
+		t.Fatalf("first app by name should be the default canary: %+v", first)
+	}
+	second := deploypolicy.Decode(policyJSONFromSpec(doc.Apps[0], doc))
+	if second.Rollout != deploypolicy.RolloutCanary || second.RolloutCanary {
+		t.Fatalf("second app should wait behind the canary gate: %+v", second)
+	}
+	if second.RolloutSoakDuration() != deploypolicy.DefaultRolloutSoak {
+		t.Fatalf("default soak: %v", second.RolloutSoakDuration())
+	}
+	solo := deploypolicy.Decode(policyJSONFromSpec(doc.Apps[2], doc))
+	if solo.Rollout != "" {
+		t.Fatalf("single-app template should not be gated: %+v", solo)
+	}
+	plain := deploypolicy.Decode(policyJSONFromSpec(doc.Apps[3], doc))
+	if plain.Rollout != "" {
+		t.Fatalf("app without template should not be gated: %+v", plain)
+	}
+}
+
+func TestPolicyJSONFromSpecRolloutOptOut(t *testing.T) {
+	doc := &HostDocument{
+		Rollout: &RolloutSpec{Strategy: "all"},
+		Apps: []AppSpec{
+			{Name: "a", RepoURL: "https://example.test/a.git", Template: "backend"},
+			{Name: "b", RepoURL: "https://example.test/b.git", Template: "backend"},
+		},
+	}
+	for _, spec := range doc.Apps {
+		p := deploypolicy.Decode(policyJSONFromSpec(spec, doc))
+		if p.Rollout != "" || p.RolloutCanary {
+			t.Fatalf("strategy all should opt out of the gate: %+v", p)
+		}
+	}
+}
+
+func TestPolicyJSONFromSpecCanaryAutoPickAndSoak(t *testing.T) {
+	doc := &HostDocument{
+		Rollout: &RolloutSpec{Strategy: "canary", Soak: "3m"},
+		Apps: []AppSpec{
+			{Name: "beta", RepoURL: "https://example.test/b.git", Template: "backend"},
+			{Name: "alpha", RepoURL: "https://example.test/a.git", Template: "backend"},
+		},
+	}
+	picked := deploypolicy.Decode(policyJSONFromSpec(doc.Apps[1], doc))
+	if picked.Rollout != deploypolicy.RolloutCanary || !picked.RolloutCanary {
+		t.Fatalf("alpha should be auto-picked as canary: %+v", picked)
+	}
+	waiting := deploypolicy.Decode(policyJSONFromSpec(doc.Apps[0], doc))
+	if waiting.Rollout != deploypolicy.RolloutCanary || waiting.RolloutCanary {
+		t.Fatalf("beta should wait: %+v", waiting)
+	}
+	if waiting.RolloutSoakDuration() != 3*time.Minute {
+		t.Fatalf("soak: %v", waiting.RolloutSoakDuration())
 	}
 }

@@ -281,11 +281,11 @@ func validateRollout(doc *HostDocument) []fleetcheck.Issue {
 	default:
 		issues = append(issues, fleetcheck.Issue{Path: "rollout.strategy", Rule: "invalid_rollout_strategy", Message: "invalid_rollout_strategy: must be all, canary, or manual"})
 	}
-	if strategy == "canary" && len(doc.Rollout.CanaryApps) == 0 {
-		issues = append(issues, fleetcheck.Issue{Path: "rollout.canary_apps", Rule: "rollout_canary_apps_required", Message: "rollout_canary_apps_required: the canary strategy needs at least one canary app"})
-	}
 	if strategy == "manual" && len(doc.Rollout.CanaryApps) > 0 {
 		issues = append(issues, fleetcheck.Issue{Path: "rollout.canary_apps", Rule: "rollout_canary_without_strategy", Message: "rollout_canary_without_strategy: canary_apps have no effect under the manual strategy"})
+	}
+	if _, issue := fleetcheck.ParseDuration(doc.Rollout.Soak); issue != nil {
+		issues = append(issues, fleetcheck.Issue{Path: "rollout.soak", Rule: "invalid_rollout_soak", Message: "invalid_rollout_soak: " + issue.Message})
 	}
 	if len(doc.Rollout.CanaryApps) > 0 {
 		known := map[string]struct{}{}

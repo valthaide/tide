@@ -279,14 +279,18 @@
       "additionalProperties": false,
       "properties": {
         "canary_apps": {
-          "description": "Apps that apply template changes first under the canary strategy. Every name must appear in the apps list.",
+          "description": "Apps that apply template changes first under the canary strategy. Every name must appear in the apps list. Empty picks the first app by name per template.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
+        "soak": {
+          "description": "How long canary apps must stay healthy before the rest apply the template change, e.g. 10m. Default 10m.",
+          "type": "string"
+        },
         "strategy": {
-          "description": "Template rollout strategy: all (default), canary (canary_apps apply first, then the rest one at a time while healthy), or manual (template changes wait for tidectl apply).",
+          "description": "Template rollout strategy: all (apply at once), canary (canary apps first, soak, then the rest one at a time while healthy), or manual (template changes wait for tidectl apply). Omitted defaults to canary for templates used by 2+ apps.",
           "type": "string"
         }
       },
@@ -530,7 +534,7 @@
           "$ref": "#/$defs/RolloutSpec"
         }
       ],
-      "description": "Fleet template rollout policy. Omitted means every app applies template changes at once."
+      "description": "Fleet template rollout policy. Omitted means canary for templates shared by 2+ apps; set strategy: all to opt out."
     },
     "schema": {
       "description": "Fleet format version. Supported version: 1. Omit to use the default. Unknown or newer versions are rejected.",

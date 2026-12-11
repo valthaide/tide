@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/valthaide/tide/internal/api"
@@ -181,6 +182,60 @@ func TestRolloutGateCanaryBrokenHoldsRest(t *testing.T) {
 	reason := r.rolloutGate(rest, true)
 	if !strings.Contains(reason, "canary "+canary.Name) || !strings.Contains(reason, "not healthy") {
 		t.Fatalf("rest gate=%q, want waiting on the unhealthy canary", reason)
+	}
+}
+
+func TestRolloutGateCanarySoak(t *testing.T) {
+	reg := testRegistry(t)
+	canary := rolloutApp(t, reg, "canary", `{"rollout":"canary","rollout_canary":true,"rollout_soak":"10m"}`)
+	rest := rolloutApp(t, reg, "rest", `{"rollout":"canary","rollout_soak":"10m"}`)
+	drift := map[string]bool{canary.ID: true, rest.ID: true}
+	r := rolloutReconciler(reg, drift)
+	markTemplateApplied(t, r, canary, false)
+	markTemplateApplied(t, r, rest, false)
+
+	// Canary applied the template just now: the soak window is still running.
+	delete(drift, canary.ID)
+	markTemplateApplied(t, r, canary, true)
+	if err := reg.UpdateSyncResult(canary.ID, "synced", time.Now(), "", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if reason := r.rolloutGate(rest, true); !strings.Contains(reason, "soaking") {
+		t.Fatalf("rest gate=%q, want waiting out the soak window", reason)
+	}
+
+	// Soak elapsed: the rest proceed.
+	if err := reg.UpdateSyncResult(canary.ID, "synced", time.Now().Add(-20*time.Minute), "", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if reason := r.rolloutGate(rest, true); reason != "" {
+		t.Fatalf("rest gate=%q, want open after the soak window", reason)
+	}
+
+	// Canary failed after the fact: the rest stay held.
+	setAppStatus(t, reg, canary, "error")
+	if reason := r.rolloutGate(rest, true); !strings.Contains(reason, "not healthy") {
+		t.Fatalf("rest gate=%q, want held on the failed canary", reason)
+	}
+}
+
+func TestRolloutGateIgnoresOtherTemplates(t *testing.T) {
+	reg := testRegistry(t)
+	canary := rolloutApp(t, reg, "canary", `{"rollout":"canary","rollout_canary":true}`)
+	rest := rolloutApp(t, reg, "rest", `{"rollout":"canary"}`)
+	other := rolloutApp(t, reg, "other", `{"rollout":"canary"}`)
+	drift := map[string]bool{canary.ID: true, rest.ID: true, other.ID: true}
+	r := rolloutReconciler(reg, drift)
+	markTemplateApplied(t, r, canary, false)
+	markTemplateApplied(t, r, rest, false)
+	markTemplateApplied(t, r, other, false)
+	other.Template = "frontend"
+
+	if reason := r.rolloutGate(rest, true); !strings.Contains(reason, "canary "+canary.Name) {
+		t.Fatalf("rest gate=%q, want waiting on the backend canary", reason)
+	}
+	if reason := r.rolloutGate(other, true); reason != "" {
+		t.Fatalf("frontend app must not be gated by the backend canary, gate=%q", reason)
 	}
 }
 

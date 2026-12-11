@@ -42,14 +42,15 @@ type HostDocument struct {
 	EnvDebounce            string                `yaml:"env_debounce" desc:"Host default: how long env hash must stay stable before redeploy, e.g. 30s."`
 	EnvDebounceMax         string                `yaml:"env_debounce_max" desc:"Host default: max wait for a stable env hash, e.g. 5m."`
 	SecretsProvider        string                `yaml:"secrets_provider" desc:"Secrets source for apps: none (default), agent, or openbao. Inherited by tenants and apps."`
-	Rollout                *RolloutSpec          `yaml:"rollout" desc:"Fleet template rollout policy. Omitted means every app applies template changes at once."`
+	Rollout                *RolloutSpec          `yaml:"rollout" desc:"Fleet template rollout policy. Omitted means canary for templates shared by 2+ apps; set strategy: all to opt out."`
 	Apps                   []AppSpec             `yaml:"apps" desc:"Applications that should run on this host."`
 }
 
 // RolloutSpec controls how fleet template changes roll out across the host apps.
 type RolloutSpec struct {
-	Strategy   string   `yaml:"strategy" desc:"Template rollout strategy: all (default), canary (canary_apps apply first, then the rest one at a time while healthy), or manual (template changes wait for tidectl apply)."`
-	CanaryApps []string `yaml:"canary_apps" desc:"Apps that apply template changes first under the canary strategy. Every name must appear in the apps list."`
+	Strategy   string   `yaml:"strategy" desc:"Template rollout strategy: all (apply at once), canary (canary apps first, soak, then the rest one at a time while healthy), or manual (template changes wait for tidectl apply). Omitted defaults to canary for templates used by 2+ apps."`
+	CanaryApps []string `yaml:"canary_apps" desc:"Apps that apply template changes first under the canary strategy. Every name must appear in the apps list. Empty picks the first app by name per template."`
+	Soak       string   `yaml:"soak" desc:"How long canary apps must stay healthy before the rest apply the template change, e.g. 10m. Default 10m."`
 }
 
 // TenantSpec groups CI gate rules and failure/resource policy for one tenant.
