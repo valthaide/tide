@@ -90,6 +90,10 @@ Tide is a production-grade GitOps controller for Docker Compose hosts paired wit
 
 ## Release History
 
+### v2.11.1 (2026-12-11)
+- **tidectl `--tls-server-name` / `TIDE_TLS_SERVER_NAME`**: verify the controller certificate against a given name instead of the URL host — for hosts reached by IP or `127.0.0.1` whose certificate (e.g. issued by a Puppet CA) carries only the FQDN in the SAN.
+- **TLS certificate hot-reload**: Tide now serves the API certificate through a reloading `GetCertificate` hook — when the files behind `TIDE_TLS_CERT` / `TIDE_TLS_KEY` change (mtime or size), the new certificate is picked up on the next TLS handshake without restarting the controller; a broken pair is rejected and the previous certificate keeps serving.
+
 ### v2.11.0 (2026-12-11)
 - **Canary rollout is now the default for shared fleet templates**: when two or more applications on a host use the same `template`, Tide stages template changes automatically — no `host.yaml` change needed. The canary is picked deterministically: an explicit `rollout.canary_apps` list wins, otherwise the first application by name within the template group. `rollout.strategy: all` remains the explicit opt-out and `strategy: manual` is unchanged. The rollout gate is per-template: a broken `backend` template never holds `frontend` apps.
 - **Soak window after the canary goes healthy**: once the canary has applied the template and reports `synced`, the rest of the group waits out a soak period (`rollout.soak`, default `10m`) measured from the canary's `LastSyncAt`. If the canary restarts, goes unhealthy, or rolls back during the window (checked via live Docker state in addition to app status), the remaining apps never receive the change and stay `held` with the reason in the app status.
