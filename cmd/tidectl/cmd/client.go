@@ -84,6 +84,9 @@ func NewClient() *APIClient {
 	if insecure {
 		tlsCfg.InsecureSkipVerify = true
 	}
+	if serverName := strings.TrimSpace(viper.GetString("tls-server-name")); serverName != "" && !insecure {
+		tlsCfg.ServerName = serverName
+	}
 	if caPath != "" {
 		pem, err := os.ReadFile(caPath)
 		if err == nil {

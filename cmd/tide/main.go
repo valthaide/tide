@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"io"
 	"log/slog"
 	"net/http"
@@ -130,6 +131,11 @@ func runController(args []string, stdout, stderr io.Writer) int {
 	certFile, keyFile, err := tlsutil.EnsureServerCert(dataDir)
 	if err != nil {
 		logger.Error("Failed to ensure TLS certificate", "error", err)
+		return 1
+	}
+	certReloader, err := tlsutil.NewCertReloader(certFile, keyFile, logger)
+	if err != nil {
+		logger.Error("Failed to load TLS certificate", "error", err)
 		return 1
 	}
 
@@ -353,8 +359,13 @@ func runController(args []string, stdout, stderr io.Writer) int {
 
 	go func() {
 		logger.Info("Starting HTTPS API listener", "addr", apiAddr, "cert", certFile)
-		srv := &http.Server{Addr: apiAddr, Handler: apiRouter, ReadHeaderTimeout: 10 * time.Second}
-		errCh <- srv.ListenAndServeTLS(certFile, keyFile)
+		srv := &http.Server{
+			Addr:              apiAddr,
+			Handler:           apiRouter,
+			ReadHeaderTimeout: 10 * time.Second,
+			TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certReloader.GetCertificate},
+		}
+		errCh <- srv.ListenAndServeTLS("", "")
 	}()
 
 	if err := <-errCh; err != nil && err != http.ErrServerClosed {

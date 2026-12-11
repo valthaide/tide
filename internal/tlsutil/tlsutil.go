@@ -4,13 +4,17 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
+	"log/slog"
 	"math/big"
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/valthaide/tide/internal/envcompat"
@@ -96,4 +100,77 @@ func EnsureServerCert(dataDir string) (certFile, keyFile string, err error) {
 func fileExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
+}
+
+type CertReloader struct {
+	certFile string
+	keyFile  string
+	logger   *slog.Logger
+
+	mu       sync.RWMutex
+	cert     *tls.Certificate
+	certMod  time.Time
+	keyMod   time.Time
+	certSize int64
+	keySize  int64
+}
+
+func NewCertReloader(certFile, keyFile string, logger *slog.Logger) (*CertReloader, error) {
+	r := &CertReloader{certFile: certFile, keyFile: keyFile, logger: logger}
+	if err := r.load(); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func (r *CertReloader) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	r.reloadIfChanged()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.cert == nil {
+		return nil, fmt.Errorf("no TLS certificate loaded")
+	}
+	return r.cert, nil
+}
+
+func (r *CertReloader) reloadIfChanged() {
+	certInfo, certErr := os.Stat(r.certFile)
+	keyInfo, keyErr := os.Stat(r.keyFile)
+	if certErr != nil || keyErr != nil {
+		return
+	}
+	r.mu.RLock()
+	changed := !certInfo.ModTime().Equal(r.certMod) || certInfo.Size() != r.certSize ||
+		!keyInfo.ModTime().Equal(r.keyMod) || keyInfo.Size() != r.keySize
+	r.mu.RUnlock()
+	if changed {
+		_ = r.load()
+	}
+}
+
+func (r *CertReloader) load() error {
+	cert, err := tls.LoadX509KeyPair(r.certFile, r.keyFile)
+	if err != nil {
+		if r.logger != nil {
+			r.logger.Warn("Failed to reload TLS certificate, keeping the previous one", "cert", r.certFile, "error", err)
+		}
+		return err
+	}
+	certInfo, certErr := os.Stat(r.certFile)
+	keyInfo, keyErr := os.Stat(r.keyFile)
+	r.mu.Lock()
+	r.cert = &cert
+	if certErr == nil {
+		r.certMod = certInfo.ModTime()
+		r.certSize = certInfo.Size()
+	}
+	if keyErr == nil {
+		r.keyMod = keyInfo.ModTime()
+		r.keySize = keyInfo.Size()
+	}
+	r.mu.Unlock()
+	if r.logger != nil {
+		r.logger.Info("TLS certificate loaded", "cert", r.certFile)
+	}
+	return nil
 }

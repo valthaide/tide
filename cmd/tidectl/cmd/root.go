@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -78,6 +79,7 @@ func init() {
 	rootCmd.PersistentFlags().String("config", "", "Path to tidectl config file (default ~/.tide/config)")
 	rootCmd.PersistentFlags().Bool("insecure", false, "Skip TLS certificate verification")
 	rootCmd.PersistentFlags().String("certificate-authority", "", "Path to CA certificate for HTTPS")
+	rootCmd.PersistentFlags().String("tls-server-name", "", "Verify the controller certificate against this name instead of the URL host")
 	rootCmd.PersistentFlags().StringP("output", "o", "table", "Output format: table|wide|json")
 	_ = viper.BindPFlag("url", rootCmd.PersistentFlags().Lookup("url"))
 	_ = viper.BindPFlag("token", rootCmd.PersistentFlags().Lookup("token"))
@@ -85,10 +87,12 @@ func init() {
 	_ = viper.BindPFlag("config", rootCmd.PersistentFlags().Lookup("config"))
 	_ = viper.BindPFlag("insecure", rootCmd.PersistentFlags().Lookup("insecure"))
 	_ = viper.BindPFlag("certificate-authority", rootCmd.PersistentFlags().Lookup("certificate-authority"))
+	_ = viper.BindPFlag("tls-server-name", rootCmd.PersistentFlags().Lookup("tls-server-name"))
 	_ = viper.BindPFlag("output", rootCmd.PersistentFlags().Lookup("output"))
 }
 
 func initConfig() {
 	viper.SetEnvPrefix("TIDE")
+	viper.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
 	viper.AutomaticEnv()
 }
