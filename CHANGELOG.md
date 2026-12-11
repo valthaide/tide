@@ -90,6 +90,12 @@ Tide is a production-grade GitOps controller for Docker Compose hosts paired wit
 
 ## Release History
 
+### v2.11.0 (2026-12-11)
+- **Canary rollout is now the default for shared fleet templates**: when two or more applications on a host use the same `template`, Tide stages template changes automatically — no `host.yaml` change needed. The canary is picked deterministically: an explicit `rollout.canary_apps` list wins, otherwise the first application by name within the template group. `rollout.strategy: all` remains the explicit opt-out and `strategy: manual` is unchanged. The rollout gate is per-template: a broken `backend` template never holds `frontend` apps.
+- **Soak window after the canary goes healthy**: once the canary has applied the template and reports `synced`, the rest of the group waits out a soak period (`rollout.soak`, default `10m`) measured from the canary's `LastSyncAt`. If the canary restarts, goes unhealthy, or rolls back during the window (checked via live Docker state in addition to app status), the remaining apps never receive the change and stay `held` with the reason in the app status.
+- **`tidectl apply --all`**: applies a held template change to every held application on the host at once, skipping the soak — the emergency path for urgent fixes.
+- **New metric and alert**: `tide_template_rollout_held{app,template}` is 1 while an application is held by the rollout gate; the example Prometheus rules ship `TideTemplateRolloutStuck` (`tide_template_rollout_held == 1 for: 15m`) to catch rollouts parked on a canary or in hold for too long.
+
 ### v2.10.2 (2026-12-11)
 - **Automatic rollback when `docker compose up` fails**: a non-zero `compose up` exit (e.g. `dependency failed to start: container ... is unhealthy`) now takes the same rollback path as a failed health gate — when the app has a `LastHealthyCommit` different from the failed target, Tide re-applies the last healthy revision, marks the failed commit as `RejectedCommit` so it is not retried, records status `rolled_back`, and the `tide_app_rolled_back{failed_revision,running_revision}` gauge fires. Failures before `compose up` (git fetch, compose config, image pull, validation) keep the previous behavior and never roll back, as do `compose up` timeouts. If the rollback itself fails, the sync error is recorded with the new code `rollback_failed` (stage `health`), the app lands in `error` so tenant failure policies apply, and `tide_app_current_unhealthy` fires until a healthy revision is restored.
 
