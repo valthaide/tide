@@ -2095,3 +2095,26 @@ func policyMode() string {
 		return "off"
 	}
 }
+
+func (e *ComposeExecutor) RefreshCheckout(
+	ctx context.Context,
+	appID, repoURL, branch, commitHash string,
+	repoAuthMethod string,
+	repoSecret []byte,
+) (string, error) {
+	appDirAbs, err := filepath.Abs(filepath.Join(e.WorkDir, appID))
+	if err != nil {
+		return "", fmt.Errorf("resolve app dir failed: %w", err)
+	}
+	if err := fsperm.EnsureSharedDir(appDirAbs); err != nil {
+		return "", fmt.Errorf("failed to create app dir: %w", err)
+	}
+	if strings.TrimSpace(branch) == "" {
+		branch = "main"
+	}
+	repoLog, err := e.prepareRepo(ctx, appDirAbs, filepath.Join(appDirAbs, "repo"), repoURL, branch, commitHash, repoAuthMethod, repoSecret)
+	if err != nil {
+		return repoLog, syncerr.Wrap(syncerr.CodeGitFetch, syncerr.StageFetch, fmt.Errorf("prepare repo failed: %w", err))
+	}
+	return repoLog, nil
+}

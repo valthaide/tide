@@ -1052,6 +1052,20 @@ func (r *Reconciler) syncApp(app *App) error {
 		r.declareOnce(app, se)
 		return nil
 	}
+	if refresher, ok := r.Executor.(checkoutRefresher); ok && strings.TrimSpace(app.RepoURL) != "" {
+		refreshCtx := ctx
+		if syncTimeout > 0 {
+			var refreshCancel context.CancelFunc
+			refreshCtx, refreshCancel = context.WithTimeout(ctx, syncTimeout)
+			defer refreshCancel()
+		}
+		if _, refreshErr := refresher.RefreshCheckout(refreshCtx, app.ID, app.RepoURL, app.Branch, target, app.RepoAuthMethod, repoSecret); refreshErr != nil {
+			se := syncerr.Classify(refreshErr)
+			_ = r.Registry.UpdateSyncResultErr(app.ID, "error", time.Now(), app.LastSyncedCommit, app.LastSyncedCommitMessage, "", se)
+			metrics.ObserveSync(app.ID, app.Name, time.Since(syncStartedAt), se)
+			return se
+		}
+	}
 	envPaths, pathErr := r.envFilePaths(app)
 	if pathErr != nil {
 		se := syncerr.Classify(pathErr)

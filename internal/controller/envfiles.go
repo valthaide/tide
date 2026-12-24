@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -83,6 +84,10 @@ type envPathLister interface {
 
 type checkoutStater interface {
 	CheckoutExists(appID string) bool
+}
+
+type checkoutRefresher interface {
+	RefreshCheckout(ctx context.Context, appID, repoURL, branch, commitHash, repoAuthMethod string, repoSecret []byte) (string, error)
 }
 
 func (r *Reconciler) checkoutExists(appID string) bool {
